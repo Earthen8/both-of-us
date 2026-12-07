@@ -1,0 +1,32 @@
+{
+  "name": "booth-of-us",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser-based romantic photobooth powered by local computer vision and custom expression training.",
+  "license": "MIT",
+  "scripts": {
+    "setup": "node scripts/download-models.mjs && node scripts/copy-wasm.mjs",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "lint": "eslint src scripts tests",
+    "format": "prettier --write src scripts tests",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource/cormorant-garamond": "^5.3.1",
+    "@fontsource/plus-jakarta-sans": "^5.3.1",
+    "@mediapipe/tasks-vision": "^1.3.0",
+    "@tensorflow/tfjs": "^4.22.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "prettier": "^3.10.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1",
+    "vitest": "^4.0.0"
+  }
+}

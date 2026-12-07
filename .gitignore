@@ -1,1 +1,12 @@
-CONTEXT.txt
+node_modules/
+dist/
+exports/
+src/config/config.local.ts
+public/audio/*
+!public/audio/.gitkeep
+public/memories/*
+!public/memories/.gitkeep
+public/models/*
+!public/models/.gitkeep
+public/wasm/*
+!public/wasm/.gitkeep

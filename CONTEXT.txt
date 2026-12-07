@@ -1,0 +1,573 @@
+================================================================================
+PROJECT CONTEXT: "BOOTH OF US" (working title)
+A romantic, browser-based, AI-powered photobooth for couples
+================================================================================
+
+HOW TO USE THIS FILE (instructions for the AI coding assistant / IDE)
+--------------------------------------------------------------------------------
+Read this ENTIRE file before writing any code. Then scaffold and implement the
+complete project in one pass, following the structure, specs, and acceptance
+criteria below. Where this document says "decision", the decision is final.
+Where something is marked [VERIFY], double-check against current official docs
+before relying on it (APIs and model URLs change). Do not ask clarifying
+questions unless something is truly blocking; make a sensible choice, note it
+in README.md, and continue.
+
+Order of work: (1) scaffold + config, (2) camera + face tracking + one effect,
+(3) strip capture + export, (4) Training Booth + classifier, (5) couple mode +
+segmentation, (6) Wrapped sequence + audio, (7) polish, README, docs.
+Every phase must leave the app in a runnable state.
+
+
+1. WHAT THIS IS
+--------------------------------------------------------------------------------
+A surprise gift from a software engineer to his girlfriend. She loves
+photobooths but has never been to one. He runs this app on a laptop; both of
+them sit in front of the webcam and get a real-time, AR-style photobooth
+experience, driven by computer vision and a small ML model trained on THEIR
+OWN faces and poses.
+
+It is also meant to be open-sourced on GitHub so other couples can fork it,
+drop in their own photos/songs/text, and use it. So: everything personal lives
+in one config file + a few asset folders. No personal data is hardcoded.
+
+Core emotional goal: she should think "how did he build this?!" and cry a
+little. Technical impressiveness must serve romance, never overshadow it.
+
+QUALITY BARS (every decision should be judged against these)
+  1. ACCURATE     Triggers (smile, tongue out, kiss, heart hands) fire
+                  reliably, without flicker or false positives.
+  2. COOL         Visually polished, smooth 30+ FPS, no jank, no debug-looking UI
+                  in "show mode".
+  3. ROMANTIC     Warm palette, soft glow, tasteful typography, personal text.
+  4. LOOKS HARD   Visible-but-effortless technical sophistication: face mesh
+                  reveal animation, real-time segmentation, trained-on-you ML,
+                  gesture-triggered capture.
+  5. MEMORABLE    A clear emotional arc ending in a Spotify-Wrapped-style
+                  recap with song snippets, and a downloadable photo strip.
+
+
+2. HARD CONSTRAINTS (decisions, do not change)
+--------------------------------------------------------------------------------
+- Runs 100% in the browser. User starts it from a terminal (npm run dev) on
+  localhost. NO backend, NO server-side ML, NO cloud calls at runtime
+  (important: venue internet may be bad). Models must be loadable LOCALLY.
+- Webcam via getUserMedia (works on localhost without HTTPS).
+- Output is DIGITAL ONLY (PNG download). The user prints it separately at a
+  photocopy shop. So the export must be print-ready (see section 9).
+- Language: UI copy defaults to Indonesian (casual, warm, "aku/kamu"), with
+  all strings in a single i18n-style object so English can be added easily.
+  Code, comments, README: English (README also gets a short Indonesian section).
+- Privacy: nothing leaves the machine. State clearly in README.
+- Target: modern desktop Chrome/Edge on a normal laptop (integrated GPU).
+  Firefox/Safari best-effort.
+- Copyrighted audio must NOT be committed. Audio files are user-provided and
+  gitignored. Ship the app with royalty-free placeholder handling (silent
+  fallback if file missing, never crash).
+
+
+3. TECH STACK (decisions)
+--------------------------------------------------------------------------------
+- Build: Vite + TypeScript (vanilla TS, no React; keep dependencies minimal).
+- Vision: @mediapipe/tasks-vision  (FaceLandmarker, HandLandmarker,
+  ImageSegmenter). Use the latest stable version. [VERIFY exact API names]
+- ML training/inference for custom classifier: @tensorflow/tfjs
+  (small MLP trained in-browser; model persisted to IndexedDB).
+- Rendering: single <canvas> 2D pipeline (offscreen canvases for layers).
+  WebGL only if clearly needed for performance; otherwise Canvas 2D.
+- Audio: Web Audio API (AudioContext + GainNode for fades).
+- Fonts: bundle locally (no Google Fonts CDN at runtime). Pick one elegant
+  serif/display font for headings + one clean sans for UI. Provide fallback
+  stacks. Put font files in public/fonts or use @fontsource packages.
+- Tooling: ESLint + Prettier, strict TypeScript. No heavy UI frameworks.
+
+Model files: download the .task/.tflite files into /public/models at setup time
+via a script (scripts/download-models.mjs) and load them from local paths. Also
+copy the MediaPipe WASM files into /public/wasm (from the installed npm package
+node_modules/@mediapipe/tasks-vision/wasm) via a postinstall or prebuild
+script. App must work fully offline after `npm install` + model download.
+
+Known official model locations (Google storage) [VERIFY before use]:
+  face_landmarker : https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+  hand_landmarker : https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+  selfie_segmenter: https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite
+If any URL 404s, find the current one in the MediaPipe docs and update the
+script. The script must print clear errors and instructions on failure.
+
+
+4. REPO STRUCTURE (create exactly this, adjust only if necessary)
+--------------------------------------------------------------------------------
+booth-of-us/
+  README.md
+  LICENSE                      (MIT)
+  CONTEXT.txt                  (this file, keep in repo)
+  package.json
+  tsconfig.json
+  vite.config.ts
+  index.html
+  .gitignore                   (must ignore: public/audio/*, public/memories/*,
+                                config.local.ts, node_modules, dist, exports/;
+                                keep .gitkeep files so folders exist)
+  scripts/
+    download-models.mjs
+    copy-wasm.mjs
+  public/
+    models/                    (face_landmarker.task, hand_landmarker.task,
+                                selfie_segmenter.tflite : downloaded, gitignored
+                                or documented)
+    wasm/                      (copied from tasks-vision)
+    fonts/
+    audio/                     (.gitkeep; user adds mp3s)
+    memories/                  (.gitkeep; user adds photos)
+    effects/                   (SVG/PNG assets: flower crown parts, butterflies,
+                                hearts, sparkles : generate simple vector SVGs
+                                in code or include small original SVGs)
+  src/
+    main.ts                    (bootstraps app, router between screens)
+    config/
+      config.default.ts        (documented example config, see section 5)
+      config.local.example.ts  (copy to config.local.ts to personalize)
+      index.ts                 (merges local over default)
+      strings.id.ts            (Indonesian UI strings)
+    core/
+      camera.ts                (getUserMedia, mirroring, device picker)
+      loop.ts                  (rAF loop, timing, FPS meter, frame budget)
+      vision.ts                (init + run Face/Hand/Segmenter, shared results)
+      landmarks.ts             (index constants + geometry helpers)
+      smoothing.ts             (EMA, One-Euro filter, hysteresis, debounce)
+      state.ts                 (typed app state machine)
+      events.ts                (tiny typed event bus)
+      storage.ts               (IndexedDB wrappers: samples, models, sessions)
+    ml/
+      features.ts              (landmark -> normalized feature vector)
+      dataset.ts               (record/store/export/import samples)
+      classifier.ts            (TF.js MLP create/train/predict/save/load)
+      triggers.ts              (turns predictions + geometry into trigger events)
+      metrics.ts               (accuracy, confusion matrix, per-class stats)
+    effects/
+      effect.ts                (Effect interface + registry)
+      flowerCrown.ts
+      butterflies.ts
+      sparkleBlush.ts
+      coupleThread.ts          (glowing thread between two faces)
+      heartBurst.ts            (particles)
+      meshReveal.ts            (tasteful face-mesh "scanning" intro animation)
+      backgrounds.ts           (segmentation-based background swaps)
+      silhouetteParticles.ts   (body silhouette dissolves to petals/fireflies)
+      doubleExposure.ts        (silhouette filled with memory photos)
+      particles.ts             (shared particle system, pooled)
+    screens/
+      intro.ts                 (dark opening screen + text)
+      calibrate.ts             (lighting/face check, "both visible" check)
+      training.ts              (Training Booth UI)
+      booth.ts                 (the main 4-pose session)
+      wrapped.ts               (Spotify-Wrapped-style recap)
+      result.ts                (strip preview + download + print sheet)
+    export/
+      strip.ts                 (compose vertical strip)
+      printSheet.ts            (compose 4x6in sheet with 2 strips)
+      filmGrain.ts             (vintage look)
+    audio/
+      player.ts                (snippet playback, fades, ducking)
+    ui/
+      styles.css
+      components.ts            (small DOM helpers: buttons, toasts, overlays)
+      debugOverlay.ts          (toggle with D: FPS, landmarks, probabilities)
+    types.ts
+  docs/
+    HOW_TO_PERSONALIZE.md
+    TRAINING_GUIDE.md
+    ARCHITECTURE.md
+
+
+5. CONFIG SCHEMA (all personalization lives here)
+--------------------------------------------------------------------------------
+src/config/config.default.ts exports a typed `AppConfig`. Example shape
+(finalize types; keep it simple and well-commented):
+
+  couple:
+    nameA: string               // e.g. "Aku"
+    nameB: string               // e.g. "Kamu"
+    anniversaryDate: string     // ISO, e.g. "2023-05-14"
+    specialDates: { label: string; date: string }[]
+  intro:
+    title: string               // "Photobooth-nya baru buka."
+    subtitle: string            // "Khusus hari ini. Khusus kamu."
+  poses: PoseConfig[4]          // exactly 4 poses in default session
+    PoseConfig:
+      id: string
+      prompt: string            // text shown to the couple
+      trigger: "smile_both" | "kiss_cheek" | "heart_hands" |
+               "tongue_out" | "custom_label" | "manual" | "timer"
+      customLabel?: string      // label from trained classifier
+      effect: EffectId          // which visual theme for this pose
+      background?: BackgroundId
+  memories:
+    photos: { file: string; caption?: string; date?: string }[]
+  music:
+    snippets: { title: string; artist: string; file: string;
+                startSec: number; durationSec: number; caption?: string }[]
+  wrapped:
+    slides: configurable order; defaults listed in section 10
+    closingMessage: string      // personal final text
+  strip:
+    footerText: string          // e.g. "Strip ke-1 dari seribu yang bakal kita bikin."
+    footerDate: boolean         // auto-print today's date
+    style: "vintage" | "clean" | "pastel"
+  detection:
+    thresholds (smile, kiss distance, confidence, hold-time ms, cooldown ms)
+  performance:
+    targetFps, segmentationScale, useGpu
+
+Provide config.local.example.ts with realistic Indonesian sample values and
+placeholder asset names. The app must run with defaults even if no memories or
+audio exist (graceful degradation, friendly on-screen hint, never a crash).
+
+
+6. VISION PIPELINE (core/vision.ts)
+--------------------------------------------------------------------------------
+- Initialize FaceLandmarker with numFaces: 2, outputFaceBlendshapes: true,
+  outputFacialTransformationMatrixes: true (for head pose), runningMode VIDEO.
+- Initialize HandLandmarker with numHands: 4 (two people), VIDEO mode.
+- Initialize ImageSegmenter (selfie segmenter) with category mask or confidence
+  mask; run on a downscaled frame (config.performance.segmentationScale) and
+  not necessarily every frame (e.g., every 2nd frame) to keep FPS high.
+- Use delegate "GPU" with automatic fallback to "CPU" on failure. Surface the
+  active delegate in debug overlay.
+- Use a monotonic timestamp for detectForVideo; never reuse timestamps.
+- Single shared frame result object per tick, consumed by effects + triggers.
+- Assign stable identities to the two faces across frames (simple tracker:
+  left/right by x-position of face centroid, with hysteresis) so "person A"
+  and "person B" effects don't swap randomly.
+- Apply smoothing to landmarks used for anchoring effects (One-Euro filter) to
+  prevent jitter. Anchors must feel glued to the head.
+- Mirror the video horizontally for display (selfie view) but compute
+  geometry in a consistent coordinate space. Be careful: effects drawn on a
+  mirrored canvas must not appear mirrored (text especially).
+- Frame budget: if FPS drops below ~24, auto-degrade (lower segmentation rate,
+  fewer particles) and log it in debug overlay.
+
+
+7. ML: TRAINABLE EXPRESSION / GESTURE RECOGNITION (the "hard-looking" part)
+--------------------------------------------------------------------------------
+GOAL: Recognize poses like tongue out ("melet"), big smile, kiss-lips, wink,
+surprised, plus hand gestures (heart hands, peace, thumbs up), trained on the
+couple's own faces/hands. MediaPipe blendshapes are INPUT FEATURES, not the
+final answer. Do not assume a built-in tongueOut blendshape exists [VERIFY];
+the custom classifier is the source of truth for tongue_out.
+
+Two classifiers, same generic implementation:
+  A) FACE classifier  (per detected face)
+     labels (default): neutral, smile, big_smile, tongue_out, kiss_lips,
+                       wink, surprised
+  B) HAND classifier  (per hand, plus a two-hand "heart_hands" geometric check
+                       as fallback)
+     labels (default): none, peace, thumbs_up, heart_half (one-hand heart),
+                       open_palm
+Labels are user-extensible in the Training Booth UI.
+
+Feature engineering (ml/features.ts):
+  FACE features:
+    - Take the 478 face landmarks. Normalize: translate to nose-bridge point,
+      rotate to cancel head roll (use eye line), scale by inter-ocular distance.
+    - Use a SELECTED SUBSET (mouth, lips, jaw, eyes, brows ~ 80-120 points)
+      to reduce noise and size. Document chosen indices in landmarks.ts.
+    - Concatenate the 52 blendshape scores.
+    - Optional extras: mouth aspect ratio, mouth width ratio, jaw-open ratio.
+  HAND features:
+    - 21 landmarks, translate to wrist, scale by palm size, handedness flag,
+      optionally add pairwise fingertip distances.
+Feature vector must be deterministic and unit-tested (see section 14).
+
+Model (ml/classifier.ts), TensorFlow.js:
+  - Small MLP: Dense(64, relu) -> Dropout(0.2) -> Dense(32, relu) ->
+    Dense(numClasses, softmax). Adam, categorical crossentropy.
+  - Standardize inputs (store mean/std with the model).
+  - Train in browser with a visible progress bar (epochs, loss, val accuracy).
+    Typical: 30-60 epochs, batch 32, 80/20 train/val split, shuffle.
+  - Handle class imbalance (class weights or balanced capture counts).
+  - Data augmentation on features: small Gaussian noise, tiny random scale.
+  - Persist to IndexedDB (tf.io 'indexeddb://...') + label map + normalization
+    stats. Also provide Export / Import of the dataset and model as JSON/zip so
+    users can back up and share.
+  - Inference: run on each frame (or every 2nd frame), output probabilities.
+
+Runtime stabilization (ml/triggers.ts + core/smoothing.ts):
+  - EMA smoothing of probabilities.
+  - Hysteresis: enter threshold (e.g., 0.80) higher than exit (e.g., 0.55).
+  - Hold-time: trigger only if the label is stable for N ms (default 400 ms).
+  - Cooldown between triggers to avoid double captures.
+  - "Both people" triggers (smile_both): require both faces above threshold
+    simultaneously.
+  - Emit typed events: { type: "trigger", id, personIndex?, confidence }.
+
+Rule-based (non-ML) triggers, geometry only:
+  - kiss_cheek: faces' centroid distance (normalized by face width) below a
+    threshold AND head yaw pointing toward each other AND stable for hold-time.
+    Tunable thresholds in config + debug overlay shows live values.
+  - heart_hands (two hands): thumb tips close, index tips close, forming a
+    heart-ish shape, with the two hands mirrored; confirm with hand classifier
+    if available.
+
+Training Booth UX (screens/training.ts):
+  - Live camera preview with landmarks overlay.
+  - Pick label -> press and hold (or click to record 3-second burst, ~60-100
+    samples) with on-screen guidance ("Melet dulu yaa").
+  - Per-label sample counts with a progress ring; warn if < 80 samples.
+  - Encourage variety: "gerakin kepala sedikit, ganti jarak, ganti cahaya."
+  - "Train" button -> progress UI -> shows validation accuracy and a CONFUSION
+    MATRIX. Include a live "test mode" that shows current predicted label +
+    probabilities as bars.
+  - Ability to delete samples per label, retrain, export, import, reset.
+  - Make this screen genuinely nice-looking, not a dev tool: it should feel
+    like a "calibration ritual", and it doubles as a flex in the GitHub demo.
+  - Clearly separate "Training Booth" (backstage, he does this beforehand)
+    from "Show Mode" (what she sees). Keep it accessible via a hidden
+    keyboard shortcut or ?mode=train URL param.
+
+
+8. VISUAL EFFECTS (effects/*)
+--------------------------------------------------------------------------------
+Common Effect interface:
+  interface Effect {
+    id: string
+    init(ctx): Promise<void>
+    update(frame: FrameResult, dt: number): void
+    draw(ctx: CanvasRenderingContext2D, frame: FrameResult): void
+    dispose(): void
+  }
+Effects are layered in a fixed z-order: background -> video person layer ->
+body effects -> face effects -> particles -> UI/flash.
+
+Required effects (draw all procedurally or with small original SVG assets;
+do NOT use copyrighted artwork):
+  1. flowerCrown     Anchored to forehead landmarks; rotation from eye line,
+                     scale from face width; slight gentle sway; subtle petal
+                     drop particles. Different flower colors for A and B.
+  2. butterflies     A few animated butterflies orbiting near the head, wing
+                     flap animation, soft glow, attracted toward faces.
+  3. sparkleBlush    Soft pink blush on cheeks (radial gradients at cheek
+                     landmarks) + twinkling sparkles.
+  4. coupleThread    When two faces are present: glowing red/pink thread
+                     (quadratic/cubic bezier with gentle sag and slight
+                     physics wobble) between the two faces, with small heart
+                     particles traveling along it. Thread brightens as they
+                     get closer.
+  5. heartBurst      Particle explosion of hearts/sparkles on key triggers
+                     (kiss, heart hands). Pooled particles, no GC spikes.
+  6. meshReveal      Intro moment: thin glowing face mesh lines draw across
+                     both faces (scan-line style), then fade out. This is the
+                     "wow, it sees us" beat. Tasteful, ~2 seconds.
+  7. backgrounds     Segmentation-based real-time background replacement:
+                     starry night sky (animated twinkle), flower garden
+                     (soft parallax), Paris-at-dusk silhouette (vector, drawn
+                     procedurally or simple original SVG). Edge feathering
+                     (blur the mask slightly) so cutouts look clean.
+  8. silhouetteParticles  When motion is high, the segmented silhouette edges
+                     dissolve into petals/fireflies that drift and fade.
+  9. doubleExposure  Silhouette filled with blended memory photos (from
+                     config.memories) using multiply/screen blend, slow
+                     crossfade between photos.
+Palette: warm blush pink, deep wine red, champagne gold, soft cream, night
+navy for dark scenes. Typography: elegant serif display + clean sans. Keep a
+design tokens file (CSS variables) to stay consistent.
+
+
+9. SESSION FLOW & PHOTO STRIP (screens/booth.ts, export/*)
+--------------------------------------------------------------------------------
+State machine: INTRO -> CALIBRATE -> (POSE 1..4: PROMPT -> WAIT_TRIGGER ->
+COUNTDOWN -> CAPTURE) -> BETWEEN_POSE_TRANSITION -> WRAPPED -> RESULT.
+
+INTRO: Dark screen, fade-in text: config.intro.title / subtitle. Press Enter or
+click "Mulai". Soft ambient audio optional.
+CALIBRATE: Both faces must be detected for ~1 s with good light. If lighting
+is poor or only one face is visible, show gentle on-screen guidance. Then
+play meshReveal.
+EACH POSE:
+  - Show prompt text (e.g., "Pose 1: Senyum bareng").
+  - Wait for the configured trigger (or manual/timer fallback after N seconds
+    of no trigger, so the moment never stalls). Always allow SPACE to force
+    capture.
+  - When triggered: 3-2-1 countdown with large elegant numerals, then white
+    flash + shutter sound, capture the composited canvas frame (with effects)
+    at full camera resolution. Also store a CLEAN frame (without effects) for
+    optional use.
+  - Brief "freeze + polaroid slide" animation, then next pose.
+  - Record per-pose stats for Wrapped (time to trigger, smile intensity peak,
+    min face distance, etc.).
+RESULT: Show the strip with an animated "print out of the machine" reveal.
+Buttons: Download strip PNG, Download print sheet PNG, Download individual
+photos (zip optional), Retake all, Retake single pose.
+
+STRIP EXPORT (export/strip.ts) : PRINT-READY SPEC (decision):
+  - Classic vertical 4-frame photobooth strip, 2 x 6 inches at 300 DPI =
+    600 x 1800 px. White/cream border, 4 photos, footer area with:
+      * footerText from config
+      * date (auto) and couple names
+    Styles: "vintage" (film grain, slight warm tint, subtle vignette),
+    "clean", "pastel". Default "vintage".
+  - Also export a PRINT SHEET: 4 x 6 inches at 300 DPI = 1200 x 1800 px with
+    TWO identical strips side by side, with thin crop guides between and at the
+    edges, so the photocopy shop can print once and cut in half. This is
+    important to the user (he prints at a photocopy shop).
+  - Use canvas.toBlob('image/png') and an <a download> link. Embed
+    pHYs/DPI metadata if feasible (or document how to print at actual size).
+  - Handle aspect ratio: center-crop each camera frame to the photo slot
+    (do not stretch).
+  - Preview in-app must match the exported file exactly.
+
+
+10. WRAPPED SEQUENCE (screens/wrapped.ts) : "Spotify Wrapped" vibe
+--------------------------------------------------------------------------------
+After the 4 poses, play a vertical-story-style recap sequence (full screen,
+bold typography, animated gradients, smooth transitions, ~60-90 s total).
+Default slides (config can reorder/disable):
+  1. "Sesi kita hari ini" : title card with date and names.
+  2. Stats from THIS session (computed from real data, so it feels alive):
+       - number of times they smiled together
+       - longest tongue-out (seconds)
+       - closest moment (min normalized face distance) and which pose
+       - "Pose favorit" (the one with highest combined smile score)
+  3. Memory collage: config.memories photos animate in as a collage / scrolling
+     film, with captions + dates ("Sejak 14 Mei 2023").
+  4. Days together counter: counts from anniversaryDate to today, animated
+     number roll-up ("Hari ke-XXX bareng kamu").
+  5. Music moment(s): for each config.music.snippet: show title/artist, play
+     the chorus snippet (startSec..startSec+durationSec) with fade in/out,
+     visual reacts to audio (simple analyser-based bars/pulse), plus a short
+     caption line.
+  6. The final personal message (config.wrapped.closingMessage), typed out
+     gently, then the strip fly-in.
+Audio: music/player.ts handles preload, seeking, fades (GainNode ramps),
+ducking, and failing silently if a file is missing. Autoplay policy: the
+session starts from a user click, so AudioContext can be resumed then.
+Skip/Next with arrow keys; ESC to jump to RESULT.
+
+
+11. UX / DESIGN REQUIREMENTS
+--------------------------------------------------------------------------------
+- Fullscreen-first experience (button + F key). Hide cursor during show mode.
+- "Show Mode" has ZERO debug UI. "Debug Mode" (key D) shows FPS, delegate,
+  landmarks, probabilities, thresholds. Training mode via ?mode=train.
+- All transitions eased and smooth (use easing helpers, no abrupt jumps).
+- Responsive canvas: letterbox the video to preserve aspect ratio, handle
+  window resize and devicePixelRatio.
+- Keyboard map (document in README and a "?" help overlay):
+    Space = capture now, N = next pose, R = retake, F = fullscreen,
+    D = debug, M = mute, Esc = exit to result, T = open training (confirm).
+- Fallbacks everywhere: if a trigger is not detected in 12 s, show a subtle
+  "tekan Spasi" hint and auto-capture after the configured timeout.
+- Accessibility basics: sufficient contrast, no flashing faster than safe
+  limits (the white flash is a single quick fade, not a strobe).
+- Error states handled kindly: camera denied, no camera, models missing
+  (explain how to run `npm run setup`), low light, one face only.
+
+
+12. PERFORMANCE REQUIREMENTS
+--------------------------------------------------------------------------------
+- Target 30 FPS on an average laptop with integrated GPU; never below ~20.
+- Avoid per-frame allocations in hot paths (pool particles, reuse typed
+  arrays and ImageData). Avoid layout thrash; keep DOM updates out of the
+  render loop.
+- Run heavy ML work at lower rates when needed (segmentation every 2nd frame,
+  classifier every 2nd frame), interpolate results between runs.
+- Use offscreen canvases for static layers (backgrounds) and cache them.
+- tf.js: use the 'webgl' backend; dispose tensors (tf.tidy) to prevent leaks.
+- Provide a performance mode toggle (reduce particles, disable segmentation
+  effects) for weaker machines.
+
+
+13. PACKAGE.JSON SCRIPTS (provide)
+--------------------------------------------------------------------------------
+  "setup"          : node scripts/download-models.mjs && node scripts/copy-wasm.mjs
+  "dev"            : vite
+  "build"          : tsc --noEmit && vite build
+  "preview"        : vite preview
+  "lint" / "format": eslint / prettier
+  "test"           : vitest (unit tests for pure logic)
+README quickstart must be: `npm install && npm run setup && npm run dev`.
+
+
+14. TESTING & ACCEPTANCE CRITERIA
+--------------------------------------------------------------------------------
+Unit tests (vitest) for pure logic: feature normalization (rotation/scale
+invariance), smoothing/hysteresis state machine, strip layout math, days
+counter, config merging.
+
+Definition of done : the project is complete when ALL are true:
+  [ ] `npm install && npm run setup && npm run dev` launches without errors.
+  [ ] Works fully offline after setup (models + wasm + fonts local).
+  [ ] Camera opens, two faces tracked with stable A/B identity.
+  [ ] Flower crown + butterflies + blush + couple thread render smoothly and
+      stay glued to heads without visible jitter.
+  [ ] Segmentation background swap works with clean feathered edges.
+  [ ] Training Booth can record samples, train, show val accuracy + confusion
+      matrix, test live, persist to IndexedDB, export/import.
+  [ ] Trained tongue_out / smile / kiss_lips triggers fire reliably with
+      hysteresis + hold-time and do not flicker.
+  [ ] kiss_cheek and heart_hands rule-based triggers work and are tunable.
+  [ ] 4-pose session runs end-to-end with countdown, flash, capture.
+  [ ] Manual fallback (Space/timer) always available.
+  [ ] Strip PNG = 600x1800, print sheet PNG = 1200x1800 with 2 strips and
+      crop guides; preview matches export.
+  [ ] Wrapped sequence plays with real session stats, memories, days counter,
+      music snippets with fades, closing message.
+  [ ] Missing audio/photos degrade gracefully (no crash).
+  [ ] No personal data or copyrighted audio committed; .gitignore correct.
+  [ ] README with GIF/screenshot placeholders, quickstart, training guide,
+      personalization guide, keyboard map, troubleshooting, privacy note.
+
+
+15. KNOWN PITFALLS (read before coding)
+--------------------------------------------------------------------------------
+- MediaPipe needs monotonically increasing timestamps in VIDEO mode.
+- WASM path and model path must be served by Vite from /public; verify they
+  load in dev and in `vite preview`.
+- Canvas mirroring: mirror only the video draw; never mirror text/effects.
+- Face landmark indices: use the official MediaPipe face mesh index maps for
+  lips, eyes, brows, face oval, forehead; define them as named constants.
+- Blendshape arrays are ordered by category name; map by name, not by index.
+- Two faces can swap order between frames; always re-associate by position.
+- tf.js memory leaks: wrap in tf.tidy, dispose models on screen exit.
+- Autoplay policy: create/resume AudioContext on the first user click.
+- IndexedDB can fail in private windows: catch and fall back to in-memory +
+  warn the user about losing data.
+- getUserMedia constraints: request ideal 1280x720 @ 30fps; handle devices
+  that give other resolutions; keep capture resolution separate from
+  processing resolution.
+- Lighting: add a calibration hint (average luminance check) because face
+  tracking quality drops sharply in dim rooms.
+
+
+16. DOCUMENTATION DELIVERABLES
+--------------------------------------------------------------------------------
+README.md: project pitch (romantic + technical), demo GIF placeholders,
+features, quickstart, folder map, how it works (short pipeline diagram in
+mermaid), training guide, personalization guide, print guide ("print the
+1200x1800 sheet at 4x6 inch / 'actual size', no scaling, then cut in half"),
+keyboard shortcuts, troubleshooting, privacy statement, credits, license, and
+a short Indonesian section.
+docs/HOW_TO_PERSONALIZE.md: step-by-step with config examples.
+docs/TRAINING_GUIDE.md: how many samples, variety tips, how to read the
+confusion matrix, fixing poor classes.
+docs/ARCHITECTURE.md: modules, data flow, extension points (how to add an
+effect or a trigger).
+
+
+17. NON-GOALS (do not build)
+--------------------------------------------------------------------------------
+- No backend, accounts, cloud storage, or analytics.
+- No in-app printing integration (export PNG only).
+- No mobile-first layout (desktop laptop is the target).
+- No face recognition / identity storage beyond local A/B left-right tracking.
+- No use of copyrighted images, logos, characters, or audio in the repo.
+
+
+18. FINAL NOTE TO THE ASSISTANT
+--------------------------------------------------------------------------------
+This is a love letter written in code. When you must choose between "more
+features" and "smoother, prettier, more reliable", choose smoother, prettier,
+more reliable. A flawless 30 FPS crown that stays glued to her head beats five
+janky effects. The moment she sees the thread of light connect the two of them
+and the strip slide out like a real machine, it should feel like magic.
+================================================================================

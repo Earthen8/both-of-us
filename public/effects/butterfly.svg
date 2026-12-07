@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M32 30 C22 10, 6 12, 10 28 C12 34, 22 36, 32 33 Z" fill="#F2C6CE" opacity="0.9"/>
+  <path d="M32 30 C42 10, 58 12, 54 28 C52 34, 42 36, 32 33 Z" fill="#F2C6CE" opacity="0.9"/>
+  <path d="M32 33 C20 35, 12 46, 20 52 C26 56, 31 44, 32 35 Z" fill="#DFBA78" opacity="0.88"/>
+  <path d="M32 33 C44 35, 52 46, 44 52 C38 56, 33 44, 32 35 Z" fill="#DFBA78" opacity="0.88"/>
+  <rect x="30.5" y="22" width="3" height="22" rx="1.5" fill="#FAF4EC"/>
+</svg>
