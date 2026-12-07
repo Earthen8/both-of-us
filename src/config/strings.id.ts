@@ -13,7 +13,6 @@ export const STRINGS_ID = {
   },
   intro: {
     openBoothCta: 'Buka tirai studio',
-    cameraNote: 'Semua proses kamera berjalan lokal di laptop ini. Tidak ada yang diunggah.',
   },
   calibrate: {
     title: 'Cek Posisi & Cahaya',
