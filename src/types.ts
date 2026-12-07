@@ -3,7 +3,6 @@ export type TriggerType =
   | 'kiss_cheek'
   | 'heart_hands'
   | 'tongue_out'
-  | 'custom_label'
   | 'manual'
   | 'timer';
 
@@ -14,9 +13,7 @@ export type EffectId =
   | 'coupleThread'
   | 'heartBurst'
   | 'meshReveal'
-  | 'backgrounds'
-  | 'silhouetteParticles'
-  | 'doubleExposure';
+  | 'backgrounds';
 
 export type BackgroundId = 'none' | 'starry_night' | 'flower_garden' | 'paris_dusk';
 
@@ -40,7 +37,6 @@ export interface PoseConfig {
   prompt: string;
   hint?: string;
   trigger: TriggerType;
-  customLabel?: string;
   effect: EffectId;
   background?: BackgroundId;
 }
@@ -64,18 +60,12 @@ export interface DetectionThresholds {
   smileThreshold: number;
   kissDistanceThreshold: number;
   heartHandsThreshold: number;
+  tongueOutThreshold: number;
   confidenceEnter: number;
   confidenceExit: number;
   holdTimeMs: number;
   cooldownMs: number;
   autoFallbackSec: number;
-}
-
-export interface PerformanceConfig {
-  targetFps: number;
-  segmentationScale: number;
-  useGpu: boolean;
-  performanceMode: boolean;
 }
 
 export interface AppConfig {
@@ -107,23 +97,11 @@ export interface AppConfig {
     style: StripStyle;
   };
   detection: DetectionThresholds;
-  performance: PerformanceConfig;
 }
 
-export type AppScreenId =
-  | 'intro'
-  | 'calibrate'
-  | 'training'
-  | 'booth'
-  | 'wrapped'
-  | 'result';
+export type AppScreenId = 'intro' | 'calibrate' | 'booth' | 'wrapped' | 'result';
 
-export type BoothSubState =
-  | 'PROMPT'
-  | 'WAIT_TRIGGER'
-  | 'COUNTDOWN'
-  | 'CAPTURE'
-  | 'TRANSITION';
+export type BoothSubState = 'PROMPT' | 'WAIT_TRIGGER' | 'COUNTDOWN' | 'CAPTURE' | 'TRANSITION';
 
 export interface Point2D {
   x: number;
@@ -173,12 +151,9 @@ export interface FrameResult {
   segmentation: SegmentationData | null;
   luminance: number;
   motionEnergy: number;
-  facePredictions: Array<Record<string, number>>;
-  handPredictions: Array<Record<string, number>>;
   kissDistanceNorm: number | null;
   heartHandsScore: number;
   fps: number;
-  delegate: 'GPU' | 'CPU';
   autoDegraded: boolean;
 }
 
@@ -186,7 +161,6 @@ export interface TriggerEvent {
   type: 'trigger';
   id: TriggerType;
   label: string;
-  personIndex?: 0 | 1;
   confidence: number;
   timestamp: number;
 }
@@ -214,34 +188,4 @@ export interface SessionStats {
   favoritePoseTitle: string;
   favoritePoseScore: number;
   startedAt: number;
-}
-
-export interface TrainingSample {
-  id: string;
-  domain: 'face' | 'hand';
-  label: string;
-  features: number[];
-  createdAt: number;
-}
-
-export interface ClassifierMetrics {
-  accuracy: number;
-  labels: string[];
-  confusionMatrix: number[][];
-  perClass: Array<{
-    label: string;
-    support: number;
-    precision: number;
-    recall: number;
-  }>;
-  trainedAt: number;
-  sampleCount: number;
-}
-
-export interface StoredClassifierMeta {
-  domain: 'face' | 'hand';
-  labels: string[];
-  mean: number[];
-  std: number[];
-  metrics: ClassifierMetrics;
 }

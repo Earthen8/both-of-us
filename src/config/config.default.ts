@@ -42,7 +42,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     {
       id: 'pose-4',
       prompt: 'Pose 4: Melet paling lucu',
-      hint: 'Julurkan lidah atau tekan Spasi kalau mau gaya bebas.',
+      hint: 'Julurkan lidah sambil buka mulut sedikit, atau tekan Spasi.',
       trigger: 'tongue_out',
       effect: 'sparkleBlush',
       background: 'paris_dusk',
@@ -67,17 +67,12 @@ export const DEFAULT_CONFIG: AppConfig = {
   detection: {
     smileThreshold: 0.48,
     kissDistanceThreshold: 1.35,
-    heartHandsThreshold: 0.14,
-    confidenceEnter: 0.78,
-    confidenceExit: 0.55,
+    heartHandsThreshold: 0.55,
+    tongueOutThreshold: 0.62,
+    confidenceEnter: 0.75,
+    confidenceExit: 0.52,
     holdTimeMs: 400,
     cooldownMs: 1400,
     autoFallbackSec: 16,
-  },
-  performance: {
-    targetFps: 30,
-    segmentationScale: 0.35,
-    useGpu: true,
-    performanceMode: false,
   },
 };

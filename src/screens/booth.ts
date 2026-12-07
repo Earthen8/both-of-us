@@ -1,34 +1,26 @@
 import type { AudioPlayer } from '../audio/player';
 import { STRINGS_ID } from '../config/strings.id';
-import type { CameraManager } from '../core/camera';
+import { type CameraManager, drawMirroredVideo } from '../core/camera';
 import { FrameLoop } from '../core/loop';
 import type { AppStateMachine } from '../core/state';
 import type { VisionPipeline } from '../core/vision';
-import { BackgroundsEffect, drawMirroredVideo } from '../effects/backgrounds';
+import { BackgroundsEffect } from '../effects/backgrounds';
 import { ButterfliesEffect } from '../effects/butterflies';
 import { CoupleThreadEffect } from '../effects/coupleThread';
-import { DoubleExposureEffect } from '../effects/doubleExposure';
 import { EffectRegistry } from '../effects/effect';
 import { FlowerCrownEffect } from '../effects/flowerCrown';
 import { HeartBurstEffect } from '../effects/heartBurst';
-import { SilhouetteParticlesEffect } from '../effects/silhouetteParticles';
 import { SparkleBlushEffect } from '../effects/sparkleBlush';
-import type { ExpressionClassifier } from '../ml/classifier';
-import { extractFaceFeatures, extractHandFeatures } from '../ml/features';
-import { TriggerEngine, type TriggerEvaluation } from '../ml/triggers';
-import type { AppConfig, CapturedPose, FrameResult, PoseConfig } from '../types';
+import { computeTongueOutScore, TriggerEngine } from '../ml/triggers';
+import type { AppConfig, BackgroundId, CapturedPose, FrameResult, PoseConfig } from '../types';
 import { announce, clearElement, createButton, el } from '../ui/components';
-import type { DebugOverlay } from '../ui/debugOverlay';
 
 export interface BoothScreenDeps {
   config: AppConfig;
   state: AppStateMachine;
   camera: CameraManager;
   vision: VisionPipeline;
-  faceClassifier: ExpressionClassifier;
-  handClassifier: ExpressionClassifier;
   audio: AudioPlayer;
-  debugOverlay: DebugOverlay;
   onSessionFinished: () => void;
   onSingleRetakeFinished: () => void;
   onExitToResult: () => void;
@@ -50,15 +42,11 @@ export class BoothScreen {
   private registry = new EffectRegistry();
   private backgrounds = new BackgroundsEffect();
   private heartBurst = new HeartBurstEffect();
-  private silhouetteParticles = new SilhouetteParticlesEffect();
-  private doubleExposure: DoubleExposureEffect;
   private triggerEngine: TriggerEngine;
+  private activeBackground: BackgroundId = 'none';
+  private bgSelectEl: HTMLSelectElement | null = null;
 
   private disposed = false;
-  private frameCounter = 0;
-  private cachedFacePreds: Array<Record<string, number>> = [];
-  private cachedHandPreds: Array<Record<string, number>> = [];
-
   private waitElapsedSec = 0;
   private countdownSecLeft = 0;
   private peakSmileThisPose = 0;
@@ -66,10 +54,8 @@ export class BoothScreen {
   private tongueMsThisPose = 0;
   private lastTriggerUsed = 'manual';
   private cursorTimer: number | null = null;
-  private lastFrame: FrameResult | null = null;
 
   constructor(private readonly deps: BoothScreenDeps) {
-    this.doubleExposure = new DoubleExposureEffect(deps.config.memories.photos);
     this.triggerEngine = new TriggerEngine(deps.config.detection);
     this.registry.register(new FlowerCrownEffect());
     this.registry.register(new ButterfliesEffect());
@@ -77,8 +63,6 @@ export class BoothScreen {
     this.registry.register(new CoupleThreadEffect());
     this.registry.register(this.heartBurst);
     this.registry.register(this.backgrounds);
-    this.registry.register(this.silhouetteParticles);
-    this.registry.register(this.doubleExposure);
   }
 
   async mount(container: HTMLElement): Promise<void> {
@@ -123,10 +107,29 @@ export class BoothScreen {
 
     this.setupCursorIdleHide();
 
+    this.bgSelectEl = el('select', {
+      className: 'select-field',
+      attrs: { id: 'booth-bg-select', 'aria-label': 'Pilih latar belakang foto' },
+    });
+    const bgOptions: Array<{ value: BackgroundId; label: string }> = [
+      { value: 'none', label: 'Latar: Asli' },
+      { value: 'starry_night', label: 'Latar: Langit Berbintang' },
+      { value: 'flower_garden', label: 'Latar: Taman Bunga' },
+      { value: 'paris_dusk', label: 'Latar: Senja Paris' },
+    ];
+    for (const opt of bgOptions) {
+      this.bgSelectEl.append(el('option', { text: opt.label, attrs: { value: opt.value } }));
+    }
+    this.bgSelectEl.addEventListener('change', () => {
+      this.activeBackground = this.bgSelectEl!.value as BackgroundId;
+      this.backgrounds.setBackground(this.activeBackground);
+    });
+
     const controls = el('div', { className: 'stage-controls-bar' }, [
       el('div', { className: 'stage-controls-group' }, [
         createButton(STRINGS_ID.booth.retakeCurrent, () => this.retakeCurrentPose(), 'ghost'),
         createButton(STRINGS_ID.booth.skipPose, () => this.advanceToNextPose(), 'ghost'),
+        this.bgSelectEl,
       ]),
       el('div', { className: 'stage-controls-group' }, [
         createButton(STRINGS_ID.wrapped.skipToResult, () => {
@@ -136,18 +139,16 @@ export class BoothScreen {
       ]),
     ]);
 
-    const section = el('section', { className: 'stage-screen' }, [this.viewport, controls]);
-    container.append(section);
+    container.append(el('section', { className: 'stage-screen' }, [this.viewport, controls]));
 
     if (this.ctx) {
       await this.registry.initAll(this.ctx);
     }
-
     if (!this.deps.camera.isReady()) {
       await this.deps.camera.start();
     }
     if (!this.deps.vision.isReady()) {
-      await this.deps.vision.init(this.deps.config.performance.useGpu);
+      await this.deps.vision.init();
     }
 
     this.beginPose(this.deps.state.store.currentPoseIndex);
@@ -170,7 +171,11 @@ export class BoothScreen {
     this.tongueMsThisPose = 0;
 
     const pose = this.currentPose();
-    this.backgrounds.setBackground(pose.background ?? 'none');
+    this.activeBackground = pose.background ?? 'none';
+    this.backgrounds.setBackground(this.activeBackground);
+    if (this.bgSelectEl) {
+      this.bgSelectEl.value = this.activeBackground;
+    }
     if (this.poseCounterEl) {
       this.poseCounterEl.textContent = `${STRINGS_ID.booth.posePrefix} ${index + 1} / 4`;
     }
@@ -218,18 +223,18 @@ export class BoothScreen {
     this.countdownSecLeft = 3.0;
     if (this.countdownEl) this.countdownEl.hidden = false;
     if (this.countdownNumEl) this.countdownNumEl.textContent = '3';
-    this.heartBurst.burstAt(0.5, 0.45, this.canvas?.width ?? 1280, this.canvas?.height ?? 720, this.deps.state.store.performanceMode);
+    this.heartBurst.burstAt(0.5, 0.45, this.canvas?.width ?? 1280, this.canvas?.height ?? 720);
   }
 
   private tick(dt: number, fps: number, autoDegraded: boolean): void {
     if (this.disposed || !this.ctx || !this.canvas) return;
     const video = this.deps.camera.video;
     const pose = this.currentPose();
-    const useSeg =
-      !this.deps.state.store.performanceMode &&
-      ((pose.background && pose.background !== 'none') ||
-        pose.effect === 'silhouetteParticles' ||
-        pose.effect === 'doubleExposure');
+    this.activeBackground = pose.background ?? 'none';
+    this.backgrounds.setBackground(this.activeBackground);
+    if (this.bgSelectEl) {
+      this.bgSelectEl.value = this.activeBackground;
+    }
 
     const vw = video.videoWidth || 1280;
     const vh = video.videoHeight || 720;
@@ -243,37 +248,22 @@ export class BoothScreen {
       dt,
       this.deps.camera.sampleLuminance(),
       fps,
-      autoDegraded || this.deps.state.store.performanceMode,
-      this.deps.config.performance,
-      { enableSegmentation: useSeg, enableHands: pose.trigger === 'heart_hands' || pose.trigger === 'custom_label' },
+      autoDegraded,
+      {
+        enableHands: pose.trigger === 'heart_hands',
+        enableSegmentation: this.activeBackground !== 'none',
+      },
     );
-
-    this.frameCounter += 1;
-    if (this.frameCounter % 2 === 0) {
-      this.cachedFacePreds = this.deps.faceClassifier.isTrained()
-        ? frame.faces.map((f) => this.deps.faceClassifier.predict(extractFaceFeatures(f.landmarks, f.blendshapes)))
-        : [];
-      this.cachedHandPreds = this.deps.handClassifier.isTrained()
-        ? frame.hands.map((h) => this.deps.handClassifier.predict(extractHandFeatures(h.landmarks, h.handedness)))
-        : [];
-    }
-    frame.facePredictions = this.cachedFacePreds;
-    frame.handPredictions = this.cachedHandPreds;
-    this.lastFrame = frame;
 
     this.trackSessionTelemetry(frame, dt);
     this.renderStage(this.ctx, video, frame, pose, dt);
 
     const subState = this.deps.state.store.boothSubState;
-    let evalRes: TriggerEvaluation | null = null;
     if (subState === 'WAIT_TRIGGER') {
-      evalRes = this.handleWaitTrigger(pose, frame, dt);
+      this.handleWaitTrigger(pose, frame, dt);
     } else if (subState === 'COUNTDOWN') {
       this.handleCountdown(dt, pose, frame);
     }
-
-    this.deps.debugOverlay.drawLandmarks(this.ctx, frame);
-    this.deps.debugOverlay.update(frame, evalRes);
   }
 
   private renderStage(
@@ -287,23 +277,14 @@ export class BoothScreen {
     const h = ctx.canvas.height;
     if (this.deps.camera.isReady()) {
       this.backgrounds.update(frame, dt);
-      this.backgrounds.drawCompositedVideo(ctx, video, frame, this.deps.state.store.performanceMode ? 'none' : pose.background);
+      this.backgrounds.drawCompositedVideo(ctx, video, frame, this.activeBackground);
     } else {
       ctx.fillStyle = '#121624';
       ctx.fillRect(0, 0, w, h);
     }
 
-    if (pose.effect === 'doubleExposure' && !this.deps.state.store.performanceMode) {
-      this.doubleExposure.update(frame, dt);
-      this.doubleExposure.draw(ctx, frame);
-    }
-    if (pose.effect === 'silhouetteParticles' && !this.deps.state.store.performanceMode) {
-      this.silhouetteParticles.update(frame, dt);
-      this.silhouetteParticles.draw(ctx);
-    }
-
     const activeEffect = this.registry.get(pose.effect);
-    if (activeEffect && activeEffect.id !== 'backgrounds' && activeEffect.id !== 'silhouetteParticles' && activeEffect.id !== 'doubleExposure') {
+    if (activeEffect && activeEffect.id !== 'backgrounds') {
       activeEffect.update(frame, dt);
       activeEffect.draw(ctx, frame);
     }
@@ -312,7 +293,7 @@ export class BoothScreen {
     this.heartBurst.draw(ctx);
   }
 
-  private handleWaitTrigger(pose: PoseConfig, frame: FrameResult, dt: number): TriggerEvaluation {
+  private handleWaitTrigger(pose: PoseConfig, frame: FrameResult, dt: number): void {
     this.waitElapsedSec += dt;
     const evalRes = this.triggerEngine.evaluate(pose, frame, performance.now());
 
@@ -338,7 +319,6 @@ export class BoothScreen {
       this.lastTriggerUsed = 'timer_fallback';
       this.startCountdown();
     }
-    return evalRes;
   }
 
   private handleCountdown(dt: number, pose: PoseConfig, frame: FrameResult): void {
@@ -365,7 +345,6 @@ export class BoothScreen {
       window.setTimeout(() => this.flashEl?.classList.remove('is-active'), 60);
     }
 
-    // Re-render composited canvas cleanly without debug landmarks before snapshotting.
     this.renderStage(this.ctx, this.deps.camera.video, frame, pose, 0);
 
     const compCopy = document.createElement('canvas');
@@ -447,7 +426,9 @@ export class BoothScreen {
       }
     }
 
-    const tongueActive = frame.facePredictions.some((p) => (p.tongue_out ?? 0) > 0.72);
+    const tongueActive = frame.faces.some(
+      (f) => computeTongueOutScore(f) >= this.deps.config.detection.tongueOutThreshold,
+    );
     if (tongueActive) {
       this.tongueMsThisPose += dt * 1000;
     }
@@ -487,10 +468,6 @@ export class BoothScreen {
     };
     vp.addEventListener('mousemove', resetHide);
     resetHide();
-  }
-
-  getLastFrame(): FrameResult | null {
-    return this.lastFrame;
   }
 
   unmount(): void {

@@ -66,7 +66,7 @@ main().catch((err) => {
   console.error('\nFailed to download MediaPipe models:', err.message);
   console.error('Troubleshooting:');
   console.error('  1. Check your internet connection or proxy settings.');
-  console.error('  2. Verify the MediaPipe model URLs in scripts/download-models.mjs against official MediaPipe docs.');
-  console.error('  3. You can also download the .task/.tflite files manually and place them in public/models/.');
+  console.error('  2. Verify the MediaPipe model URLs in scripts/download-models.mjs.');
+  console.error('  3. Download the .task/.tflite files manually into public/models/.');
   process.exit(1);
 });

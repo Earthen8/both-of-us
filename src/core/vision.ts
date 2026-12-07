@@ -4,14 +4,7 @@ import {
   HandLandmarker,
   ImageSegmenter,
 } from '@mediapipe/tasks-vision';
-import type {
-  FrameResult,
-  PerformanceConfig,
-  Point2D,
-  SegmentationData,
-  TrackedFace,
-  TrackedHand,
-} from '../types';
+import type { FrameResult, Point2D, SegmentationData, TrackedFace, TrackedHand } from '../types';
 import {
   computeEyeRoll,
   computeFaceWidth,
@@ -50,8 +43,6 @@ export class VisionPipeline {
   private faceLandmarker: FaceLandmarker | null = null;
   private handLandmarker: HandLandmarker | null = null;
   private imageSegmenter: ImageSegmenter | null = null;
-
-  private activeDelegate: 'GPU' | 'CPU' = 'GPU';
   private lastTimestamp = 0;
   private frameCounter = 0;
   private initialized = false;
@@ -65,7 +56,6 @@ export class VisionPipeline {
     createAnchorFilterBank(),
     createAnchorFilterBank(),
   ];
-
   private lastMotionCentroid: Point2D | null = null;
 
   constructor() {
@@ -75,34 +65,20 @@ export class VisionPipeline {
     this.segCtx = this.segCanvas.getContext('2d', { willReadFrequently: true });
   }
 
-  getDelegate(): 'GPU' | 'CPU' {
-    return this.activeDelegate;
-  }
-
   isReady(): boolean {
     return this.initialized;
   }
 
-  async init(useGpu: boolean): Promise<{ ok: true } | { ok: false; message: string }> {
+  async init(): Promise<{ ok: true } | { ok: false; message: string }> {
     if (this.initialized) return { ok: true };
 
     try {
       const wasm = await FilesetResolver.forVisionTasks('/wasm');
-      const preferred: 'GPU' | 'CPU' = useGpu ? 'GPU' : 'CPU';
-
       try {
-        await this.createTasks(wasm, preferred);
-        this.activeDelegate = preferred;
-      } catch (gpuErr) {
-        if (preferred === 'GPU') {
-          console.warn('GPU delegate failed, falling back to CPU:', gpuErr);
-          await this.createTasks(wasm, 'CPU');
-          this.activeDelegate = 'CPU';
-        } else {
-          throw gpuErr;
-        }
+        await this.createTasks(wasm, 'GPU');
+      } catch {
+        await this.createTasks(wasm, 'CPU');
       }
-
       this.initialized = true;
       return { ok: true };
     } catch (err) {
@@ -155,8 +131,7 @@ export class VisionPipeline {
     luminance: number,
     fps: number,
     autoDegraded: boolean,
-    perf: PerformanceConfig,
-    options?: { enableSegmentation?: boolean; enableHands?: boolean },
+    options?: { enableHands?: boolean; enableSegmentation?: boolean },
   ): FrameResult {
     const timestamp = Math.max(Math.round(performance.now()), this.lastTimestamp + 1);
     this.lastTimestamp = timestamp;
@@ -166,27 +141,35 @@ export class VisionPipeline {
     const videoHeight = video.videoHeight || 720;
 
     if (!this.initialized || video.readyState < 2 || !this.faceLandmarker) {
-      return this.emptyFrame(timestamp, dt, videoWidth, videoHeight, luminance, fps, autoDegraded);
+      return {
+        timestamp,
+        dt,
+        videoWidth,
+        videoHeight,
+        faces: [],
+        hands: [],
+        segmentation: null,
+        luminance,
+        motionEnergy: 0,
+        kissDistanceNorm: null,
+        heartHandsScore: 0,
+        fps,
+        autoDegraded,
+      };
     }
 
     const faceResult = this.faceLandmarker.detectForVideo(video, timestamp);
     const faces = this.buildTrackedFaces(faceResult, dt);
+    const hands =
+      (options?.enableHands ?? true) && this.handLandmarker
+        ? this.detectHands(video, timestamp)
+        : [];
 
-    const runHands = (options?.enableHands ?? true) && this.handLandmarker;
-    const hands = runHands ? this.detectHands(video, timestamp) : [];
-
-    const wantSeg =
-      (options?.enableSegmentation ?? false) &&
-      !perf.performanceMode &&
-      this.imageSegmenter !== null;
+    const wantSeg = (options?.enableSegmentation ?? false) && this.imageSegmenter !== null;
     const segInterval = autoDegraded ? 4 : 2;
     if (wantSeg && this.frameCounter % segInterval === 0) {
-      this.updateSegmentation(video, timestamp, perf.segmentationScale);
+      this.updateSegmentation(video, timestamp);
     }
-
-    const kissDistanceNorm = this.computeNormalizedKissDistance(faces);
-    const heartHandsScore = computeHeartHandsScore(hands);
-    const motionEnergy = this.computeMotionEnergy(faces, dt);
 
     return {
       timestamp,
@@ -197,42 +180,10 @@ export class VisionPipeline {
       hands,
       segmentation: wantSeg ? this.cachedSegmentation : null,
       luminance,
-      motionEnergy,
-      facePredictions: [],
-      handPredictions: [],
-      kissDistanceNorm,
-      heartHandsScore,
+      motionEnergy: this.computeMotionEnergy(faces, dt),
+      kissDistanceNorm: this.computeNormalizedKissDistance(faces),
+      heartHandsScore: computeHeartHandsScore(hands),
       fps,
-      delegate: this.activeDelegate,
-      autoDegraded,
-    };
-  }
-
-  private emptyFrame(
-    timestamp: number,
-    dt: number,
-    videoWidth: number,
-    videoHeight: number,
-    luminance: number,
-    fps: number,
-    autoDegraded: boolean,
-  ): FrameResult {
-    return {
-      timestamp,
-      dt,
-      videoWidth,
-      videoHeight,
-      faces: [],
-      hands: [],
-      segmentation: null,
-      luminance,
-      motionEnergy: 0,
-      facePredictions: [],
-      handPredictions: [],
-      kissDistanceNorm: null,
-      heartHandsScore: 0,
-      fps,
-      delegate: this.activeDelegate,
       autoDegraded,
     };
   }
@@ -261,26 +212,6 @@ export class VisionPipeline {
     const assigned = this.assignStableIdentities(candidates);
     return assigned.map(({ personIndex, mirrored, centroid, blendshapes }) => {
       const bank = this.anchorBanks[personIndex];
-      const forehead = bank.forehead.filter(getPoint(mirrored, FACE_LANDMARKS.FOREHEAD_CENTER), dt);
-      const leftCheek = bank.leftCheek.filter(
-        getPoint(mirrored, FACE_LANDMARKS.LEFT_BLUSH_CENTER),
-        dt,
-      );
-      const rightCheek = bank.rightCheek.filter(
-        getPoint(mirrored, FACE_LANDMARKS.RIGHT_BLUSH_CENTER),
-        dt,
-      );
-      const leftEye = bank.leftEye.filter(getPoint(mirrored, FACE_LANDMARKS.LEFT_EYE_OUTER), dt);
-      const rightEye = bank.rightEye.filter(getPoint(mirrored, FACE_LANDMARKS.RIGHT_EYE_OUTER), dt);
-      const mouthCenter = bank.mouthCenter.filter(
-        midpoint2D(
-          getPoint(mirrored, FACE_LANDMARKS.UPPER_LIP_TOP),
-          getPoint(mirrored, FACE_LANDMARKS.LOWER_LIP_BOTTOM),
-        ),
-        dt,
-      );
-      const noseTip = bank.noseTip.filter(getPoint(mirrored, FACE_LANDMARKS.NOSE_TIP), dt);
-
       const smileLeft = blendshapes.mouthSmileLeft ?? 0;
       const smileRight = blendshapes.mouthSmileRight ?? 0;
 
@@ -288,13 +219,19 @@ export class VisionPipeline {
         personIndex,
         landmarks: mirrored,
         smoothedAnchors: {
-          forehead,
-          leftCheek,
-          rightCheek,
-          leftEye,
-          rightEye,
-          mouthCenter,
-          noseTip,
+          forehead: bank.forehead.filter(getPoint(mirrored, FACE_LANDMARKS.FOREHEAD_CENTER), dt),
+          leftCheek: bank.leftCheek.filter(getPoint(mirrored, FACE_LANDMARKS.LEFT_BLUSH_CENTER), dt),
+          rightCheek: bank.rightCheek.filter(getPoint(mirrored, FACE_LANDMARKS.RIGHT_BLUSH_CENTER), dt),
+          leftEye: bank.leftEye.filter(getPoint(mirrored, FACE_LANDMARKS.LEFT_EYE_OUTER), dt),
+          rightEye: bank.rightEye.filter(getPoint(mirrored, FACE_LANDMARKS.RIGHT_EYE_OUTER), dt),
+          mouthCenter: bank.mouthCenter.filter(
+            midpoint2D(
+              getPoint(mirrored, FACE_LANDMARKS.UPPER_LIP_TOP),
+              getPoint(mirrored, FACE_LANDMARKS.LOWER_LIP_BOTTOM),
+            ),
+            dt,
+          ),
+          noseTip: bank.noseTip.filter(getPoint(mirrored, FACE_LANDMARKS.NOSE_TIP), dt),
         },
         blendshapes,
         headYaw: computeHeadYawEstimate(mirrored),
@@ -315,9 +252,7 @@ export class VisionPipeline {
       const prev1 = this.prevCentroids[1];
       let personIndex: 0 | 1 = single.centroid.x <= 0.5 ? 0 : 1;
       if (prev0 && prev1) {
-        const d0 = distance2D(single.centroid, prev0);
-        const d1 = distance2D(single.centroid, prev1);
-        personIndex = d0 <= d1 ? 0 : 1;
+        personIndex = distance2D(single.centroid, prev0) <= distance2D(single.centroid, prev1) ? 0 : 1;
       }
       this.prevCentroids[personIndex] = single.centroid;
       return [{ ...single, personIndex }];
@@ -327,8 +262,8 @@ export class VisionPipeline {
     const second = items[1]!;
     const prev0 = this.prevCentroids[0];
     const prev1 = this.prevCentroids[1];
-
     let swapOrder = first.centroid.x > second.centroid.x;
+
     if (prev0 && prev1) {
       const directCost = distance2D(first.centroid, prev0) + distance2D(second.centroid, prev1);
       const swappedCost = distance2D(second.centroid, prev0) + distance2D(first.centroid, prev1);
@@ -355,9 +290,8 @@ export class VisionPipeline {
       if (!raw) continue;
       const mirrored = raw.map((p) => ({ x: 1 - p.x, y: p.y, z: p.z }));
       const cat = res.handedness?.[i]?.[0]?.categoryName;
-      const handedness: 'Left' | 'Right' = cat === 'Left' ? 'Left' : 'Right';
       hands.push({
-        handedness,
+        handedness: cat === 'Left' ? 'Left' : 'Right',
         landmarks: mirrored,
         centroid: getPoint(mirrored, 9),
       });
@@ -365,10 +299,10 @@ export class VisionPipeline {
     return hands;
   }
 
-  private updateSegmentation(video: HTMLVideoElement, timestamp: number, scale: number): void {
+  private updateSegmentation(video: HTMLVideoElement, timestamp: number): void {
     if (!this.imageSegmenter || !this.segCtx) return;
-    const targetW = Math.max(128, Math.round((video.videoWidth || 640) * scale));
-    const targetH = Math.max(72, Math.round((video.videoHeight || 360) * scale));
+    const targetW = Math.max(128, Math.round((video.videoWidth || 640) * 0.35));
+    const targetH = Math.max(72, Math.round((video.videoHeight || 360) * 0.35));
     if (this.segCanvas.width !== targetW || this.segCanvas.height !== targetH) {
       this.segCanvas.width = targetW;
       this.segCanvas.height = targetH;

@@ -1,4 +1,4 @@
-import type { BackgroundId, EffectId, FrameResult } from '../types';
+import type { EffectId, FrameResult } from '../types';
 
 export interface Effect {
   id: EffectId;
@@ -30,8 +30,4 @@ export class EffectRegistry {
       effect.dispose();
     }
   }
-}
-
-export interface BackgroundAwareEffect extends Effect {
-  setBackground(bg: BackgroundId): void;
 }

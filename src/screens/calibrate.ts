@@ -1,20 +1,14 @@
 import { STRINGS_ID } from '../config/strings.id';
-import type { CameraManager } from '../core/camera';
+import { type CameraManager, drawMirroredVideo } from '../core/camera';
 import { FrameLoop } from '../core/loop';
-import type { AppStateMachine } from '../core/state';
 import type { VisionPipeline } from '../core/vision';
-import { drawMirroredVideo } from '../effects/backgrounds';
 import { MeshRevealEffect } from '../effects/meshReveal';
-import type { AppConfig, FrameResult } from '../types';
+import type { FrameResult } from '../types';
 import { clearElement, createButton, createStatusBanner, el } from '../ui/components';
-import type { DebugOverlay } from '../ui/debugOverlay';
 
 export interface CalibrateScreenDeps {
-  config: AppConfig;
-  state: AppStateMachine;
   camera: CameraManager;
   vision: VisionPipeline;
-  debugOverlay: DebugOverlay;
   onReadyForBooth: () => void;
   onBack: () => void;
 }
@@ -117,7 +111,7 @@ export class CalibrateScreen {
       return;
     }
 
-    const visionRes = await this.deps.vision.init(this.deps.config.performance.useGpu);
+    const visionRes = await this.deps.vision.init();
     if (this.disposed) return;
     if (!visionRes.ok) {
       this.renderErrorHud(STRINGS_ID.calibrate.modelsMissingTitle, STRINGS_ID.calibrate.modelsMissingBody);
@@ -171,15 +165,13 @@ export class CalibrateScreen {
       this.canvas.height = vh;
     }
 
-    const luminance = this.deps.camera.sampleLuminance();
     const frame = this.deps.vision.processFrame(
       video,
       dt,
-      luminance,
+      this.deps.camera.sampleLuminance(),
       fps,
       autoDegraded,
-      this.deps.config.performance,
-      { enableSegmentation: false, enableHands: false },
+      { enableHands: false, enableSegmentation: false },
     );
 
     drawMirroredVideo(this.ctx, video, vw, vh);
@@ -191,12 +183,8 @@ export class CalibrateScreen {
       if (this.meshReveal.isFinished()) {
         this.unmount();
         this.deps.onReadyForBooth();
-        return;
       }
     }
-
-    this.deps.debugOverlay.drawLandmarks(this.ctx, frame);
-    this.deps.debugOverlay.update(frame, null);
   }
 
   private updateCalibrationStatus(frame: FrameResult, dt: number): void {

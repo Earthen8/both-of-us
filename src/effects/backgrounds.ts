@@ -1,7 +1,8 @@
+import { drawMirroredVideo } from '../core/camera';
 import type { BackgroundId, FrameResult, SegmentationData } from '../types';
-import type { BackgroundAwareEffect } from './effect';
+import type { Effect } from './effect';
 
-export class BackgroundsEffect implements BackgroundAwareEffect {
+export class BackgroundsEffect implements Effect {
   readonly id = 'backgrounds' as const;
   private activeBg: BackgroundId = 'none';
   private time = 0;
@@ -24,7 +25,6 @@ export class BackgroundsEffect implements BackgroundAwareEffect {
   }
 
   draw(ctx: CanvasRenderingContext2D, frame: FrameResult): void {
-    // Background compositing requires video source; use drawCompositedVideo instead.
     void ctx;
     void frame;
   }
@@ -116,18 +116,6 @@ export class BackgroundsEffect implements BackgroundAwareEffect {
   }
 }
 
-export function drawMirroredVideo(
-  ctx: CanvasRenderingContext2D,
-  video: HTMLVideoElement,
-  w: number,
-  h: number,
-): void {
-  ctx.save();
-  ctx.scale(-1, 1);
-  ctx.drawImage(video, -w, 0, w, h);
-  ctx.restore();
-}
-
 function paintStarryNight(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, '#0D1326');
@@ -138,8 +126,8 @@ function paintStarryNight(ctx: CanvasRenderingContext2D, w: number, h: number): 
 
   ctx.fillStyle = 'rgba(250, 244, 236, 0.72)';
   for (let i = 0; i < 65; i += 1) {
-    const sx = ((i * 197) % 1000) / 1000 * w;
-    const sy = ((i * 313) % 720) / 1000 * h;
+    const sx = (((i * 197) % 1000) / 1000) * w;
+    const sy = (((i * 313) % 720) / 1000) * h;
     const r = (i % 3) * 0.7 + 0.8;
     ctx.beginPath();
     ctx.arc(sx, sy, r, 0, Math.PI * 2);
@@ -150,8 +138,8 @@ function paintStarryNight(ctx: CanvasRenderingContext2D, w: number, h: number): 
 function drawTwinkleStars(ctx: CanvasRenderingContext2D, w: number, h: number, time: number): void {
   ctx.save();
   for (let i = 0; i < 14; i += 1) {
-    const x = ((i * 173 + 41) % 1000) / 1000 * w;
-    const y = ((i * 229 + 19) % 580) / 1000 * h;
+    const x = (((i * 173 + 41) % 1000) / 1000) * w;
+    const y = (((i * 229 + 19) % 580) / 1000) * h;
     const alpha = 0.25 + 0.7 * Math.abs(Math.sin(time * 2.2 + i));
     ctx.fillStyle = `rgba(223, 186, 120, ${alpha.toFixed(2)})`;
     ctx.beginPath();
@@ -170,8 +158,8 @@ function paintFlowerGarden(ctx: CanvasRenderingContext2D, w: number, h: number):
   ctx.fillRect(0, 0, w, h);
 
   for (let i = 0; i < 24; i += 1) {
-    const x = ((i * 139) % 1000) / 1000 * w;
-    const y = h * 0.62 + ((i * 97) % 350) / 1000 * h;
+    const x = (((i * 139) % 1000) / 1000) * w;
+    const y = h * 0.62 + (((i * 97) % 350) / 1000) * h;
     ctx.fillStyle = i % 2 === 0 ? 'rgba(242, 198, 206, 0.35)' : 'rgba(223, 186, 120, 0.32)';
     ctx.beginPath();
     ctx.arc(x, y, 16 + (i % 4) * 6, 0, Math.PI * 2);
@@ -187,7 +175,6 @@ function paintParisDusk(ctx: CanvasRenderingContext2D, w: number, h: number): vo
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle Eiffel tower silhouette on left third
   const tx = w * 0.16;
   const baseY = h * 0.92;
   const topY = h * 0.24;

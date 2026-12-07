@@ -1,11 +1,45 @@
+import { computeMouthRatios } from '../core/landmarks';
 import { EmaSmoother, HysteresisTrigger } from '../core/smoothing';
-import type { DetectionThresholds, FrameResult, PoseConfig, TriggerEvent } from '../types';
+import type { DetectionThresholds, FrameResult, PoseConfig, TrackedFace, TriggerEvent } from '../types';
 
 export interface TriggerEvaluation {
   confidence: number;
   holdProgress: number;
   isHolding: boolean;
   firedEvent: TriggerEvent | null;
+}
+
+// Multi-signal heuristic for "tongue_out" (melet) without a dedicated blendshape:
+// requires open jaw + lowered lower lip + open mouth aspect ratio while penalizing
+// wide laughs and startled eyebrow-raised gasps.
+export function computeTongueOutScore(face: TrackedFace): number {
+  const b = face.blendshapes;
+  const jawOpen = b.jawOpen ?? 0;
+  const lowerDown = ((b.mouthLowerDownLeft ?? 0) + (b.mouthLowerDownRight ?? 0)) * 0.5;
+  const mouthStretch = ((b.mouthStretchLeft ?? 0) + (b.mouthStretchRight ?? 0)) * 0.5;
+  const funnel = b.mouthFunnel ?? 0;
+  const smile = face.smileScore;
+  const eyeWide = ((b.eyeWideLeft ?? 0) + (b.eyeWideRight ?? 0)) * 0.5;
+  const browUp = b.browInnerUp ?? 0;
+
+  const ratios = computeMouthRatios(face.landmarks);
+  if (jawOpen < 0.22 || ratios.aspectRatio < 0.2) {
+    return 0;
+  }
+
+  const jawSignal = clamp01((jawOpen - 0.18) / 0.35);
+  const lipDropSignal = clamp01((lowerDown + mouthStretch * 0.4 + funnel * 0.3) / 0.55);
+  const aspectSignal = clamp01((ratios.aspectRatio - 0.18) / 0.34);
+
+  const laughPenalty = smile > 0.55 ? clamp01((smile - 0.55) / 0.35) * 0.55 : 0;
+  const gaspPenalty = eyeWide > 0.5 && browUp > 0.45 ? 0.45 : 0;
+
+  const raw = jawSignal * 0.4 + lipDropSignal * 0.35 + aspectSignal * 0.25;
+  return clamp01(raw - laughPenalty - gaspPenalty);
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
 }
 
 export class TriggerEngine {
@@ -37,7 +71,7 @@ export class TriggerEngine {
       ? {
           type: 'trigger',
           id: pose.trigger,
-          label: pose.customLabel ?? pose.trigger,
+          label: pose.trigger,
           confidence: smoothed,
           timestamp: nowMs,
         }
@@ -60,9 +94,7 @@ export class TriggerEngine {
       case 'heart_hands':
         return this.evalHeartHands(frame);
       case 'tongue_out':
-        return this.evalCustomOrFaceClass(frame, 'tongue_out');
-      case 'custom_label':
-        return this.evalCustomOrFaceClass(frame, pose.customLabel ?? 'smile');
+        return this.evalTongueOut(frame);
       case 'manual':
       case 'timer':
         return 0;
@@ -71,15 +103,10 @@ export class TriggerEngine {
 
   private evalSmileBoth(frame: FrameResult): number {
     if (frame.faces.length === 0) return 0;
-    const faceScores = frame.faces.map((face, i) => {
-      const mlSmile = Math.max(
-        frame.facePredictions[i]?.smile ?? 0,
-        frame.facePredictions[i]?.big_smile ?? 0,
-      );
-      const blendSmile = Math.min(1, face.smileScore / Math.max(this.thresholds.smileThreshold, 0.2));
-      return Math.max(mlSmile, blendSmile);
-    });
-    return Math.min(...faceScores);
+    const scores = frame.faces.map((face) =>
+      clamp01(face.smileScore / Math.max(this.thresholds.smileThreshold, 0.2)),
+    );
+    return Math.min(...scores);
   }
 
   private evalKissCheek(frame: FrameResult): number {
@@ -88,33 +115,24 @@ export class TriggerEngine {
     const b = frame.faces[1]!;
     const distScore =
       frame.kissDistanceNorm <= this.thresholds.kissDistanceThreshold
-        ? Math.min(1, 1.15 - (frame.kissDistanceNorm / this.thresholds.kissDistanceThreshold) * 0.35)
-        : Math.max(0, 1 - (frame.kissDistanceNorm - this.thresholds.kissDistanceThreshold) * 0.9);
-    // Person A (left) turns toward right (+yaw) OR Person B (right) turns toward left (-yaw)
+        ? clamp01(1.15 - (frame.kissDistanceNorm / this.thresholds.kissDistanceThreshold) * 0.35)
+        : clamp01(1 - (frame.kissDistanceNorm - this.thresholds.kissDistanceThreshold) * 0.9);
     const facingEachOther = a.headYaw > 0.08 || b.headYaw < -0.08;
-    const mlKiss = Math.max(
-      frame.facePredictions[0]?.kiss_lips ?? 0,
-      frame.facePredictions[1]?.kiss_lips ?? 0,
-    );
-    const geom = facingEachOther ? distScore : distScore * 0.65;
-    return Math.max(geom, Math.min(1, (geom + mlKiss) * 0.65));
+    const pucker = Math.max(a.blendshapes.mouthPucker ?? 0, b.blendshapes.mouthPucker ?? 0);
+    const base = facingEachOther ? distScore : distScore * 0.65;
+    return clamp01(Math.max(base, base * 0.75 + pucker * 0.35));
   }
 
   private evalHeartHands(frame: FrameResult): number {
-    const geom = frame.heartHandsScore;
-    const handBonus = frame.handPredictions.reduce(
-      (max, preds) => Math.max(max, preds.heart_half ?? 0),
-      0,
-    );
-    return Math.min(1, Math.max(geom, geom * 0.65 + handBonus * 0.55));
+    return clamp01(frame.heartHandsScore / Math.max(this.thresholds.heartHandsThreshold, 0.2));
   }
 
-  private evalCustomOrFaceClass(frame: FrameResult, label: string): number {
-    if (frame.facePredictions.length === 0) return 0;
+  private evalTongueOut(frame: FrameResult): number {
+    if (frame.faces.length === 0) return 0;
     let best = 0;
-    for (const pred of frame.facePredictions) {
-      best = Math.max(best, pred[label] ?? 0);
+    for (const face of frame.faces) {
+      best = Math.max(best, computeTongueOutScore(face));
     }
-    return best;
+    return clamp01(best / Math.max(this.thresholds.tongueOutThreshold, 0.3));
   }
 }

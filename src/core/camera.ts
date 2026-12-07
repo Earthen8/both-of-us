@@ -92,6 +92,18 @@ export class CameraManager {
   }
 }
 
+export function drawMirroredVideo(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  width: number,
+  height: number,
+): void {
+  ctx.save();
+  ctx.scale(-1, 1);
+  ctx.drawImage(video, -width, 0, width, height);
+  ctx.restore();
+}
+
 function classifyCameraError(err: unknown): { kind: CameraErrorKind; message: string } {
   const name = err instanceof DOMException ? err.name : '';
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
