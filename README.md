@@ -6,6 +6,7 @@ Everything personal lives in one local config file (`src/config/config.local.ts`
 
 ## Demo
 
+<!-- TODO: Replace the placeholders below with a real screen-recording GIF and strip screenshot. -->
 `[PLACEHOLDER: Add a screen-recording GIF of the 4-pose session and strip reveal here]`
 
 `[PLACEHOLDER: Add a screenshot of the 600x1800 strip and 4x6 print sheet here]`

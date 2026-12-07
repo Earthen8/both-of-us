@@ -8,8 +8,7 @@ type DeepPartial<T> = {
       : T[K];
 };
 
-// Salin berkas ini menjadi src/config/config.local.ts lalu isi data kalian.
-// File config.local.ts otomatis diabaikan oleh git.
+// TODO: Copy this file to src/config/config.local.ts (gitignored) and fill in your personal details.
 export const LOCAL_CONFIG: DeepPartial<AppConfig> = {
   couple: {
     nameA: 'Raka',
@@ -25,6 +24,7 @@ export const LOCAL_CONFIG: DeepPartial<AppConfig> = {
     subtitle: 'Khusus hari ini. Khusus kamu, Nadia.',
   },
   memories: {
+    // TODO: Put your couple photos inside public/memories/ and update these file paths.
     photos: [
       {
         file: 'memories/kenangan-1.jpg',
@@ -39,6 +39,7 @@ export const LOCAL_CONFIG: DeepPartial<AppConfig> = {
     ],
   },
   music: {
+    // TODO: Put your .mp3 files inside public/audio/ and tune startSec/durationSec to the chorus.
     ambientFile: 'audio/ambient.mp3',
     snippets: [
       {

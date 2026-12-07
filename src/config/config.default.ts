@@ -65,6 +65,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     style: 'vintage',
   },
   detection: {
+    // TODO: Test each pose on your webcam and tune these thresholds in config.local.ts if needed.
     smileThreshold: 0.48,
     kissDistanceThreshold: 1.35,
     heartHandsThreshold: 0.55,

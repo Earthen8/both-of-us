@@ -12,6 +12,7 @@ export interface TriggerEvaluation {
 // Multi-signal heuristic for "tongue_out" (melet) without a dedicated blendshape:
 // requires open jaw + lowered lower lip + open mouth aspect ratio while penalizing
 // wide laughs and startled eyebrow-raised gasps.
+// TODO: Test tongue_out on your webcam; if lighting/angles are too noisy, tune tongueOutThreshold or plug in a Roboflow ONNX model.
 export function computeTongueOutScore(face: TrackedFace): number {
   const b = face.blendshapes;
   const jawOpen = b.jawOpen ?? 0;
